@@ -16,7 +16,6 @@ public class HotMemory {
 
     private static final String PREFS = "kisoti_hot_memory";
     private static final String KEY_ITEMS = "memory_items";
-
     private static final int MAX_ITEMS = 2000;
 
     private final SharedPreferences preferences;
@@ -43,18 +42,13 @@ public class HotMemory {
 
         try {
             JSONArray items = loadItems();
-
             String key = phrase.toLowerCase(Locale.ROOT);
             JSONObject updated = new JSONObject();
 
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
 
-                if (item == null) {
-                    continue;
-                }
-
-                if (key.equals(
+                if (item != null && key.equals(
                         item.optString("phrase")
                                 .toLowerCase(Locale.ROOT)
                 )) {
@@ -65,14 +59,10 @@ public class HotMemory {
 
             updated.put("phrase", phrase);
             updated.put("correction", correctedPhrase);
-            updated.put(
-                    "count",
-                    updated.optInt("count", 0) + 1
-            );
-            updated.put(
-                    "lastUsed",
-                    System.currentTimeMillis()
-            );
+            updated.put("count",
+                    updated.optInt("count", 0) + 1);
+            updated.put("lastUsed",
+                    System.currentTimeMillis());
 
             JSONArray result = new JSONArray();
             result.put(updated);
@@ -84,10 +74,8 @@ public class HotMemory {
                     continue;
                 }
 
-                if (!key.equals(
-                        item.optString("phrase")
-                                .toLowerCase(Locale.ROOT)
-                )) {
+                if (!key.equals(item.optString("phrase")
+                        .toLowerCase(Locale.ROOT))) {
                     result.put(item);
                 }
             }
@@ -96,9 +84,7 @@ public class HotMemory {
                 result = removeOldest(result);
             }
 
-            preferences.edit()
-                    .putString(KEY_ITEMS, result.toString())
-                    .apply();
+            saveItems(result);
 
         } catch (Exception ignored) {
         }
@@ -120,16 +106,15 @@ public class HotMemory {
                 continue;
             }
 
-            if (key.equals(
-                    item.optString("phrase")
-                            .toLowerCase(Locale.ROOT)
-            )) {
-                item.put(
-                        "lastUsed",
-                        System.currentTimeMillis()
-                );
+            if (key.equals(item.optString("phrase")
+                    .toLowerCase(Locale.ROOT))) {
 
-                saveItems(items);
+                try {
+                    item.put("lastUsed",
+                            System.currentTimeMillis());
+                    saveItems(items);
+                } catch (Exception ignored) {
+                }
 
                 return item.optString("correction", null);
             }
@@ -174,9 +159,8 @@ public class HotMemory {
             }
         }
 
-        Collections.sort(
-                list,
-                (a, b) -> Long.compare(
+        Collections.sort(list, (a, b) ->
+                Long.compare(
                         a.optLong("lastUsed", 0),
                         b.optLong("lastUsed", 0)
                 )
