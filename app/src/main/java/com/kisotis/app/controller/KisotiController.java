@@ -8,6 +8,7 @@ import com.kisotis.app.audio.AudioDataListener;
 import com.kisotis.app.audio.AudioEngine;
 import com.kisotis.app.audio.SpeechFilter;
 import com.kisotis.app.permission.PermissionManager;
+import com.kisotis.app.display.DisplayManager;
 
 public class KisotiController implements AudioDataListener {
 
@@ -17,8 +18,10 @@ public class KisotiController implements AudioDataListener {
     private final AudioEngine audioEngine;
     private final PermissionManager permissionManager;
     private final SpeechFilter speechFilter;
+    private final DisplayManager displayManager;
 
     private boolean isRunning = false;
+    private boolean speechDetected = false;
 
     public KisotiController(Activity activity) {
         this.activity = activity;
@@ -26,6 +29,7 @@ public class KisotiController implements AudioDataListener {
         audioEngine = new AudioEngine(activity);
         permissionManager = new PermissionManager(activity);
         speechFilter = new SpeechFilter();
+        displayManager = new DisplayManager(activity);
 
         audioEngine.setAudioDataListener(this);
     }
@@ -35,9 +39,13 @@ public class KisotiController implements AudioDataListener {
 
         isRunning = true;
 
+        displayManager.show();
+        displayManager.updateStatus("Initializing microphone...");
+
         if (permissionManager.hasAudioPermission()) {
             startAudio();
         } else {
+            displayManager.updateStatus("Please allow microphone access");
             permissionManager.requestAudioPermission();
         }
     }
@@ -46,12 +54,17 @@ public class KisotiController implements AudioDataListener {
         if (!isRunning) return;
 
         speechFilter.reset();
+        speechDetected = false;
+
+        displayManager.updateStatus("Starting microphone...");
 
         boolean started = audioEngine.start();
 
         if (started) {
+            displayManager.updateStatus("Listening...");
             Log.i(TAG, "Audio filtering started");
         } else {
+            displayManager.updateStatus("Microphone could not start");
             Log.e(TAG, "Audio engine could not start");
         }
     }
@@ -68,6 +81,7 @@ public class KisotiController implements AudioDataListener {
             startAudio();
 
         } else {
+            displayManager.updateStatus("Microphone permission denied");
             Log.e(TAG, "Microphone permission denied");
         }
     }
@@ -76,14 +90,25 @@ public class KisotiController implements AudioDataListener {
     public void onAudioDataAvailable(short[] audioData) {
         if (!isRunning) return;
 
-        if (speechFilter.mayContainSpeech(audioData)) {
-            Log.d(TAG, "Possible speech detected");
+        boolean detected = speechFilter.mayContainSpeech(audioData);
+
+        if (detected != speechDetected) {
+            speechDetected = detected;
+
+            if (detected) {
+                displayManager.updateStatus("Possible speech detected");
+                Log.d(TAG, "Possible speech detected");
+            } else {
+                displayManager.updateStatus("Listening...");
+            }
         }
     }
 
     @Override
     public void onAudioError(String errorMessage) {
         Log.e(TAG, "Audio error: " + errorMessage);
+
+        displayManager.updateStatus("Microphone error");
     }
 
     public void stop() {
