@@ -1,193 +1,81 @@
 
-package com.kisotis.app.memory;
+package com.kisotis.app.audio;
 
-import android.content.Context;
-import android.content.SharedPreferences;
+public class SpeechFilter {
 
-import org.json.JSONArray;
-import org.json.JSONObject;
+    private static final double MIN_RMS = 180.0;
+    private static final double MAX_RMS = 12000.0;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
+    private static final double MIN_ZERO_CROSSING = 0.005;
+    private static final double MAX_ZERO_CROSSING = 0.45;
 
-public class HotMemory {
+    private static final double NOISE_MARGIN = 2.0;
 
-    private static final String PREFS = "kisoti_hot_memory";
-    private static final String KEY_ITEMS = "memory_items";
+    private double noiseLevel = 100.0;
 
-    private static final int MAX_ITEMS = 2000;
+    public synchronized boolean mayContainSpeech(short[] audio) {
 
-    private final SharedPreferences preferences;
+        if (audio == null || audio.length == 0) {
+            return false;
+        }
 
-    public HotMemory(Context context) {
-        preferences = context.getApplicationContext()
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        double rms = calculateRms(audio);
+        double zeroCrossing = calculateZeroCrossing(audio);
+
+        if (rms < MIN_RMS) {
+            updateNoiseLevel(rms);
+            return false;
+        }
+
+        if (rms > MAX_RMS) {
+            return false;
+        }
+
+        if (rms < noiseLevel * NOISE_MARGIN) {
+            updateNoiseLevel(rms);
+            return false;
+        }
+
+        updateNoiseLevel(rms);
+
+        return zeroCrossing >= MIN_ZERO_CROSSING
+                && zeroCrossing <= MAX_ZERO_CROSSING;
     }
 
-    public synchronized void learn(
-            String phrase,
-            String correctedPhrase
-    ) {
-        if (phrase == null || correctedPhrase == null) {
-            return;
+    private double calculateRms(short[] audio) {
+
+        double sum = 0;
+
+        for (short sample : audio) {
+            sum += (double) sample * sample;
         }
 
-        phrase = phrase.trim();
-        correctedPhrase = correctedPhrase.trim();
-
-        if (phrase.isEmpty() || correctedPhrase.isEmpty()) {
-            return;
-        }
-
-        try {
-            JSONArray items = loadItems();
-
-            String key = phrase.toLowerCase(Locale.ROOT);
-            JSONObject updated = new JSONObject();
-
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject item = items.optJSONObject(i);
-
-                if (item == null) {
-                    continue;
-                }
-
-                if (key.equals(
-                        item.optString("phrase")
-                                .toLowerCase(Locale.ROOT)
-                )) {
-                    updated = item;
-                    break;
-                }
-            }
-
-            updated.put("phrase", phrase);
-            updated.put("correction", correctedPhrase);
-            updated.put(
-                    "count",
-                    updated.optInt("count", 0) + 1
-            );
-            updated.put(
-                    "lastUsed",
-                    System.currentTimeMillis()
-            );
-
-            JSONArray result = new JSONArray();
-            result.put(updated);
-
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject item = items.optJSONObject(i);
-
-                if (item == null) {
-                    continue;
-                }
-
-                if (!key.equals(
-                        item.optString("phrase")
-                                .toLowerCase(Locale.ROOT)
-                )) {
-                    result.put(item);
-                }
-            }
-
-            while (result.length() > MAX_ITEMS) {
-                result = removeOldest(result);
-            }
-
-            preferences.edit()
-                    .putString(KEY_ITEMS, result.toString())
-                    .apply();
-
-        } catch (Exception ignored) {
-        }
+        return Math.sqrt(sum / audio.length);
     }
 
-    public synchronized String find(String phrase) {
+    private double calculateZeroCrossing(short[] audio) {
 
-        if (phrase == null || phrase.trim().isEmpty()) {
-            return null;
-        }
+        int crossings = 0;
 
-        String key = phrase.trim().toLowerCase(Locale.ROOT);
-        JSONArray items = loadItems();
-
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-
-            if (item == null) {
-                continue;
-            }
-
-            if (key.equals(
-                    item.optString("phrase")
-                            .toLowerCase(Locale.ROOT)
-            )) {
-                item.put(
-                        "lastUsed",
-                        System.currentTimeMillis()
-                );
-
-                saveItems(items);
-
-                return item.optString("correction", null);
+        for (int i = 1; i < audio.length; i++) {
+            if ((audio[i - 1] < 0 && audio[i] >= 0)
+                    || (audio[i - 1] >= 0 && audio[i] < 0)) {
+                crossings++;
             }
         }
 
-        return null;
+        return (double) crossings / audio.length;
     }
 
-    public synchronized int getItemCount() {
-        return loadItems().length();
-    }
+    private void updateNoiseLevel(double rms) {
 
-    public synchronized void clear() {
-        preferences.edit().remove(KEY_ITEMS).apply();
-    }
-
-    private JSONArray loadItems() {
-        String data = preferences.getString(KEY_ITEMS, "[]");
-
-        try {
-            return new JSONArray(data);
-        } catch (Exception e) {
-            return new JSONArray();
+        if (rms < noiseLevel * 3.0) {
+            noiseLevel = (noiseLevel * 0.95)
+                    + (rms * 0.05);
         }
     }
 
-    private void saveItems(JSONArray items) {
-        preferences.edit()
-                .putString(KEY_ITEMS, items.toString())
-                .apply();
-    }
-
-    private JSONArray removeOldest(JSONArray items) {
-
-        List<JSONObject> list = new ArrayList<>();
-
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-
-            if (item != null) {
-                list.add(item);
-            }
-        }
-
-        Collections.sort(
-                list,
-                (a, b) -> Long.compare(
-                        a.optLong("lastUsed", 0),
-                        b.optLong("lastUsed", 0)
-                )
-        );
-
-        JSONArray result = new JSONArray();
-
-        for (int i = 1; i < list.size(); i++) {
-            result.put(list.get(i));
-        }
-
-        return result;
+    public synchronized void reset() {
+        noiseLevel = 100.0;
     }
 }
